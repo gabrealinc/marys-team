@@ -13,6 +13,16 @@ export function isCocoWalk(event: { forWho: unknown; helpNeeded: unknown }) {
   return event.forWho === 'Coco' && event.helpNeeded === cocoWalkLabel
 }
 
+export function cocoWalkTimeIsValid(windowStart: string, windowEnd: string, start: string, end: string) {
+  const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/
+  if (![windowStart, windowEnd, start, end].every((time) => clockTime.test(time))) return false
+  if (start < windowStart || end > windowEnd || end <= start) return false
+  const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+  const duration = minutes(end) - minutes(start)
+  const minimum = Math.min(30, minutes(windowEnd) - minutes(windowStart))
+  return duration >= minimum && duration <= 60
+}
+
 const isNoSupport = (value: string) => ['Group event', 'No help needed', 'No help needed, just sharing the schedule'].includes(value)
 
 export function visitorStayDateKeys(stays: VisitorStay[]) {

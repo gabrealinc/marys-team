@@ -129,7 +129,9 @@ const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', categor
   await click('Walk Coco');
   await click('Coco walk test date');
   assert(text().includes('Request a walk with Coco'));
-  assert.equal(document.querySelector('#helper-start'), null);
+  assert(text().includes('Coco needs a 30–60 minute walk.'));
+  assert.equal(document.querySelector('#helper-start').value, '12:00');
+  assert.equal(document.querySelector('#helper-end').value, '12:30');
   await click('Cancel');
   await click('Add your availability');
   assert(!/gofundme|contribute/i.test(text()));

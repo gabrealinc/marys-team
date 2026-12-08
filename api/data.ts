@@ -6,7 +6,7 @@ import { queueNotification, processOutbox, notificationSummary, supersedeNotific
 import { scheduleEmailJob } from '../lib/email-queue.js'
 import { saveTemplate, previewTemplate, applyTemplate } from '../lib/templates.js'
 import { publicSchedule } from '../lib/public-schedule.js'
-import { cocoWalkLabel, cocoWalkSignupDays, isCocoWalk, visitorStayDateKeys } from '../lib/schedule.js'
+import { cocoWalkLabel, cocoWalkSignupDays, cocoWalkTimeIsValid, isCocoWalk, visitorStayDateKeys } from '../lib/schedule.js'
 import type { TeamEvent as ScheduleEvent, CareTeamMember as ScheduleCareTeam, VisitorStay } from '../lib/schedule.js'
 import { defaultVisitorPreferences, signupVisitorPreferences, nurseOnDate, nameKey } from '../lib/care.js'
 
@@ -455,7 +455,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const eventStart = String(event.time)
       const eventEnd = String(event.endTime)
       const isWalk = supportRequest.helpNeeded === cocoWalkLabel
-      if (isWalk && (start !== eventStart || end !== eventEnd)) throw new Error('This walk time has changed. Please review the current schedule.')
+      if (isWalk && !cocoWalkTimeIsValid(eventStart, eventEnd, start, end)) throw new Error('This walk time has changed. Please review the current schedule.')
       const canSplit = !isWalk && !event.isFlexible && !event.proposalType && /^\d{2}:\d{2}$/.test(start) && /^\d{2}:\d{2}$/.test(end)
       const dateKey = String(event.date).slice(0, 8)
       if (canSplit && event.scheduleSource === 'stu_work') await sql`INSERT INTO stu_work_exceptions (work_date) VALUES (${dateKey}) ON CONFLICT DO NOTHING`
@@ -479,13 +479,14 @@ export default async function handler(request: VercelRequest, response: VercelRe
         `
       }
 
-      const approvedDate = canSplit ? `${dateKey}T${start.replace(':', '')}00` : String(event.date)
+      const approvedDate = canSplit || isWalk ? `${dateKey}T${start.replace(':', '')}00` : String(event.date)
       const updated = await sql`
         UPDATE team_events
         SET event_date = ${approvedDate}, event_time = ${start}, end_time = ${end}, helper = ${String(supportRequest.requesterName)},
           helper_phone = ${String(supportRequest.requesterPhone)}, helper_email = ${String(supportRequest.requesterEmail)}, is_proposed = FALSE,
           is_schedule_exception = CASE WHEN ${canSplit} THEN TRUE ELSE is_schedule_exception END
         WHERE id = ${eventId} AND (helper IS NULL OR helper = '')
+          AND (NOT ${isWalk} OR (event_date = ${String(event.date)} AND event_time = ${eventStart} AND end_time = ${eventEnd}))
         RETURNING id
       `
       return updated.length > 0
@@ -1537,7 +1538,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
       }
 
       if (String(selectedEvent.helpNeeded).toLowerCase().includes('ride') && (requestStartTime !== selectedEvent.time || requestEndTime !== selectedEvent.endTime)) return sendError(response, 400, 'Appointment helpers must stay for the entire scheduled time.')
-      if (isWalk && (selectedEvent.isFlexible || requestStartTime !== selectedEvent.time || requestEndTime !== selectedEvent.endTime)) return sendError(response, 400, 'Choose the full scheduled walk.')
+      if (isWalk && (selectedEvent.isFlexible || !cocoWalkTimeIsValid(String(selectedEvent.time), String(selectedEvent.endTime), requestStartTime, requestEndTime))) {
+        return sendError(response, 400, 'Choose a 30–60 minute walk within the available hours.')
+      }
       if (!isWalk && !selectedEvent.isFlexible && !String(selectedEvent.helpNeeded).toLowerCase().includes('ride')) {
         const nurses = await sql`SELECT id, name, role, weekdays, start_time AS "startTime", end_time AS "endTime", auto_assign AS "autoAssign" FROM care_team WHERE role = 'Nurse' AND auto_assign = TRUE`
         const covered = nurses.some((row) => nurseOnDate({ ...row, weekdays: String(row.weekdays).split(',').map(Number) } as CareTeamMember, String(selectedEvent.date).slice(0, 8)) && requestStartTime < String(row.endTime) && requestEndTime > String(row.startTime))
@@ -1550,7 +1553,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         SELECT ${requestId}, id, ${name}, ${phone}, ${email}, ${approvalToken}, ${requestStartTime}, ${requestEndTime}, ${requestNote}
         FROM team_events
         WHERE id = ${eventId} AND COALESCE(helper, '') = '' AND for_who = 'Coco' AND help_needed = ${cocoWalkLabel}
-          AND is_flexible = FALSE AND event_date = ${String(selectedEvent.date)} AND event_time = ${requestStartTime} AND end_time = ${requestEndTime}
+          AND is_flexible = FALSE AND event_date = ${String(selectedEvent.date)} AND event_time = ${String(selectedEvent.time)} AND end_time = ${String(selectedEvent.endTime)}
         FOR UPDATE
         ON CONFLICT DO NOTHING
         RETURNING id

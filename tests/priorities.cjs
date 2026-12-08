@@ -26,7 +26,7 @@ await sql`INSERT INTO support_requests(id,event_id,requester_name,requester_phon
 const before=emails.length;r=await call({action:'updateEvent',event:{...current,time:'15:00',endTime:'16:00',date:'20261025T150000'}},true);assert.equal(r.code,200,JSON.stringify(r.data));assert(emails.slice(before).some(e=>e.details.heading==='Your scheduled help has changed'));assert(emails.slice(before).some(e=>e.recipients?.includes('pending@example.com')));
 r=await call({action:'deleteEvent',eventId:event.id},true);assert.equal(r.code,200,JSON.stringify(r.data));assert.equal(r.data.cancellationEmailSent,true);
 
-const walk = { id: 'coco-walk', category: 'family', forWho: 'Coco', date: '20261025T090000', dayLabel: 'Sunday, October 25', time: '09:00', endTime: '09:30', title: 'Morning walk with Coco', details: 'PRIVATE leash and gate instructions', location: 'Home', helpNeeded: 'Walk Coco' };
+const walk = { id: 'coco-walk', category: 'family', forWho: 'Coco', date: '20261025T090000', dayLabel: 'Sunday, October 25', time: '09:00', endTime: '16:00', title: 'Morning walk with Coco', details: 'PRIVATE leash and gate instructions', location: 'Home', helpNeeded: 'Walk Coco' };
 r = await call({ action: 'addEventBatch', events: [walk] }, true);
 assert.equal(r.code, 201, JSON.stringify(r.data));
 await sql`INSERT INTO care_team(id, name, role, weekdays, start_time, end_time, auto_assign) VALUES ('walk-nurse', 'Walk Test Nurse', 'Nurse', '0', '08:00', '10:00', TRUE)`;
@@ -35,8 +35,15 @@ assert.equal(projectedWalk.forWho, 'Coco');
 assert.equal(projectedWalk.title, 'Walk Coco');
 assert.equal(projectedWalk.helper, undefined);
 assert(!JSON.stringify(projectedWalk).includes('PRIVATE'));
-const claimWalk = { action: 'claimEvent', eventId: walk.id, name: 'Coco Walker', phone: '6025550140', email: 'walker@example.com', startTime: walk.time, endTime: walk.endTime };
-assert.equal((await call({ ...claimWalk, endTime: '09:15' })).code, 400);
+const claimWalk = { action: 'claimEvent', eventId: walk.id, name: 'Coco Walker', phone: '6025550140', email: 'walker@example.com', startTime: '09:15', endTime: '10:00' };
+assert.equal((await call({ ...claimWalk, endTime: '09:30' })).code, 400);
+assert.equal((await call({ ...claimWalk, endTime: '10:30' })).code, 400);
+assert.equal((await call({ ...claimWalk, startTime: '08:55', endTime: '09:35' })).code, 400);
+assert.equal((await call(claimWalk)).code, 202);
+const declinedWalk = (await call({ action: 'getPendingRequests' }, true)).data.requests.find(item => item.eventId === walk.id);
+assert.equal((await call({ action: 'organizerDecideRequest', requestId: declinedWalk.id, decision: 'decline', declineReason: 'Please choose a different time.' }, true)).code, 200);
+const reopenedWalk = (await call()).data.events.find(item => item.id === walk.id);
+assert.deepEqual([reopenedWalk.time, reopenedWalk.endTime, reopenedWalk.requestPending], [walk.time, walk.endTime, false]);
 const walkRace = await Promise.all([call(claimWalk), call({ ...claimWalk, email: 'other-walker@example.com' })]);
 assert.deepEqual(walkRace.map(result => result.code).sort(), [202, 409]);
 const walkRequest = (await call({ action: 'getPendingRequests' }, true)).data.requests.find(item => item.eventId === walk.id);
@@ -48,7 +55,9 @@ r = await call({ action: 'organizerDecideRequest', requestId: walkRequest.id, de
 assert.equal(r.code, 200, JSON.stringify(r.data));
 assert(emails.some(email => email.recipients.includes(walkRequest.requesterEmail) && email.details.rows.some(row => row.label === 'Walk instructions' && row.value === walk.details)));
 assert.equal((await call(claimWalk)).code, 409);
-assert.equal((await call()).data.events.find(item => item.id === walk.id).helper, 'Coco');
+const approvedWalks = (await call()).data.events.filter(item => item.forWho === 'Coco');
+assert.equal(approvedWalks.length, 1);
+assert.deepEqual([approvedWalks[0].helper, approvedWalks[0].time, approvedWalks[0].endTime], ['Coco', claimWalk.startTime, claimWalk.endTime]);
 await sql`DELETE FROM care_team WHERE id = 'walk-nurse'`;
 
 await sql`UPDATE food_settings SET weekdays='0',start_time='14:00',end_time='18:00' WHERE singleton=TRUE`;
