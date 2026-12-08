@@ -30,7 +30,7 @@ function load(relative) {
     return orig(id);
   };
   let source = fs.readFileSync(filename, 'utf8');
-  if (relative === 'src/App.tsx') source += '\nexport { MaryCalendarModal, buildPublicScheduleEvents, UpcomingDaysList, EventDetailsModal, ShareModal, FamilyCalendarModal };';
+  if (relative === 'src/App.tsx') source += '\nexport { MaryCalendarModal, buildPublicScheduleEvents, UpcomingDaysList, EventDetailsModal, ShareModal, FamilyCalendarModal, AddEventModal };';
   m._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.ReactJSX } }).outputText, filename);
   return m.exports;
 }
@@ -115,6 +115,21 @@ const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', categor
   await click('Add repeating walk');
   assert.equal(addedWalk[0], 'Coco');
   assert.equal(addedWalk[2], true);
+  const addProps = { events: [], availability: [], savedContacts: [], onClose: () => {} };
+  const assertWalkDefaults = () => {
+    assert.equal(document.getElementById('event-time').value, '10:00');
+    assert.equal(document.getElementById('event-end-time').value, '16:00');
+  };
+  await React.act(async () => root.render(React.createElement(app.AddEventModal, { ...addProps, initialForWho: 'Coco' })));
+  assertWalkDefaults();
+  await React.act(async () => root.render(React.createElement(app.AddEventModal, { ...addProps, key: 'switch-person', initialForWho: 'Mary' })));
+  assert.equal(document.getElementById('event-time').value, '12:00');
+  await React.act(async () => {
+    const person = document.getElementById('event-for-who');
+    person.value = 'Coco';
+    person.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assertWalkDefaults();
   // Fundraising is absent before submission, including legacy preference text.
   let failOffer = true;
   const legacyPreferences = 'No drop-ins. Please contribute to the GoFundMe. Bring food when slots are open.';
