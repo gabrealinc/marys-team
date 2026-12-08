@@ -8,6 +8,7 @@ const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></
 global.window = dom.window;
 global.document = dom.window.document;
 global.HTMLElement = dom.window.HTMLElement;
+global.HTMLElement.prototype.scrollIntoView = () => {};
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const React = require('react');
 const { createRoot } = require('react-dom/client');
@@ -29,7 +30,7 @@ function load(relative) {
     return orig(id);
   };
   let source = fs.readFileSync(filename, 'utf8');
-  if (relative === 'src/App.tsx') source += '\nexport { MaryCalendarModal, buildPublicScheduleEvents, UpcomingDaysList, EventDetailsModal, ShareModal };';
+  if (relative === 'src/App.tsx') source += '\nexport { MaryCalendarModal, buildPublicScheduleEvents, UpcomingDaysList, EventDetailsModal, ShareModal, FamilyCalendarModal };';
   m._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.ReactJSX } }).outputText, filename);
   return m.exports;
 }
@@ -42,7 +43,9 @@ const click = async (label) => {
   await React.act(async () => button.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
 };
 const text = () => document.body.textContent;
-const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', category: 'appointment', date: new Date().toISOString().slice(0, 10).replaceAll('-', '') + 'T120000', dayLabel: 'Today', time: '12:00', endTime: '13:00', details: '', helpNeeded: 'No help needed' };
+const today = new Date();
+const localDay = `${today.getFullYear()}${String(today.getMonth() + 1).padStart(2, '0')}${String(today.getDate()).padStart(2, '0')}`;
+const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', category: 'appointment', date: localDay + 'T120000', dayLabel: 'Today', time: '12:00', endTime: '13:00', details: '', helpNeeded: 'No help needed' };
 (async () => {
   const { ShareModal } = load('src/App.tsx');
   window.history.replaceState({}, '', '/?approve=private-token#family');
@@ -95,6 +98,19 @@ const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', categor
   assert(!/At Home Appointment|Help at home|Unavailable|With Erica/.test(text()));
   await React.act(async () => root.render(React.createElement(app.EventDetailsModal, { event: display[0], organizer: false, availability: [], onClose: () => {} })));
   assert(text().includes('Gabby and Stu at work')); assert(!/Confirmed|Unavailable|No visitors/.test(text()));
+  const cocoWalk = { ...event, id: 'coco-walk', forWho: 'Coco', title: 'Walk Coco', helpNeeded: 'Walk Coco', category: 'home', dayLabel: 'Coco walk test date' };
+  let addedWalk;
+  await React.act(async () => root.render(React.createElement(app.FamilyCalendarModal, {
+    events: [cocoWalk], familyInTown: { Stu: true, Gabby: true, Spencer: false },
+    familyInTownDates: { Stu: [], Gabby: [], Spencer: [] }, onClose: () => {},
+    onAdd: (...args) => { addedWalk = args; },
+  })));
+  await click('Coco');
+  assert(text().includes('Regular walks'));
+  assert(!text().includes('Lives with Mary full time'));
+  await click('Add repeating walk');
+  assert.equal(addedWalk[0], 'Coco');
+  assert.equal(addedWalk[2], true);
   // Fundraising is absent before submission, including legacy preference text.
   let failOffer = true;
   const legacyPreferences = 'No drop-ins. Please contribute to the GoFundMe. Bring food when slots are open.';
@@ -102,10 +118,15 @@ const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', categor
   global.fetch = async (_url, options) => {
     const body = options?.body ? JSON.parse(options.body) : null;
     if (body?.action === 'addAvailabilityBatch') return { ok: !failOffer, json: async () => failOffer ? { error: 'Please try again.' } : { entries: body.entries } };
-    return { ok: true, json: async () => ({ events: [], availability: [], organizer: false, visitorPreferences: legacyPreferences }) };
+    return { ok: true, json: async () => ({ events: [cocoWalk], availability: [], organizer: false, visitorPreferences: legacyPreferences }) };
   };
   await React.act(async () => root.render(React.createElement(load('src/App.tsx').default)));
   assert(!/gofundme|contribute/i.test(text()));
+  await click('Walk Coco');
+  await click('Coco walk test date');
+  assert(text().includes('Request a walk with Coco'));
+  assert.equal(document.querySelector('#helper-start'), null);
+  await click('Cancel');
   await click('Add your availability');
   assert(!/gofundme|contribute/i.test(text()));
   assert.equal(document.querySelectorAll('a[href*="gofundme"]').length, 0);
@@ -117,12 +138,9 @@ const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', categor
   failOffer = false;
   await React.act(async () => document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
   assert(text().includes('Thank you for sharing your availability'));
-  assert(text().includes('Please join us at the ALS walk.'));
-  assert(text().includes('Also, feel free to share this link.'));
-  assert(!/gofundme/i.test(text()));
-  assert(!/contribute/i.test(text()));
+  assert(text().includes('The family will email you if they schedule specific help.'));
+  assert(text().includes('Alternative help'));
   assert.equal(document.querySelectorAll('a[href*="gofundme"]').length, 1);
-  assert.equal(document.querySelectorAll('a[href*="secure.alsaz.org"]').length, 1);
   await React.act(async () => root.unmount());
   console.log('PASS: family calendar appointment editing; consolidated public and family care coverage with clean details and retained rides/food; email retry; routine preview; discreet availability thank-you.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

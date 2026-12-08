@@ -25,6 +25,32 @@ r=await call(null,false,{calendar:event.id});assert.equal(r.code,200);assert(!r.
 await sql`INSERT INTO support_requests(id,event_id,requester_name,requester_phone,requester_email,approval_token,request_start_time,request_end_time) VALUES ('pending-test','event-one','Pending Helper','6025550110','pending@example.com','test-token','14:00','15:00')`;
 const before=emails.length;r=await call({action:'updateEvent',event:{...current,time:'15:00',endTime:'16:00',date:'20261025T150000'}},true);assert.equal(r.code,200,JSON.stringify(r.data));assert(emails.slice(before).some(e=>e.details.heading==='Your scheduled help has changed'));assert(emails.slice(before).some(e=>e.recipients?.includes('pending@example.com')));
 r=await call({action:'deleteEvent',eventId:event.id},true);assert.equal(r.code,200,JSON.stringify(r.data));assert.equal(r.data.cancellationEmailSent,true);
+
+const walk = { id: 'coco-walk', category: 'family', forWho: 'Coco', date: '20261025T090000', dayLabel: 'Sunday, October 25', time: '09:00', endTime: '09:30', title: 'Morning walk with Coco', details: 'PRIVATE leash and gate instructions', location: 'Home', helpNeeded: 'Walk Coco' };
+r = await call({ action: 'addEventBatch', events: [walk] }, true);
+assert.equal(r.code, 201, JSON.stringify(r.data));
+await sql`INSERT INTO care_team(id, name, role, weekdays, start_time, end_time, auto_assign) VALUES ('walk-nurse', 'Walk Test Nurse', 'Nurse', '0', '08:00', '10:00', TRUE)`;
+const projectedWalk = (await call()).data.events.find(item => item.id === walk.id);
+assert.equal(projectedWalk.forWho, 'Coco');
+assert.equal(projectedWalk.title, 'Walk Coco');
+assert.equal(projectedWalk.helper, undefined);
+assert(!JSON.stringify(projectedWalk).includes('PRIVATE'));
+const claimWalk = { action: 'claimEvent', eventId: walk.id, name: 'Coco Walker', phone: '6025550140', email: 'walker@example.com', startTime: walk.time, endTime: walk.endTime };
+assert.equal((await call({ ...claimWalk, endTime: '09:15' })).code, 400);
+const walkRace = await Promise.all([call(claimWalk), call({ ...claimWalk, email: 'other-walker@example.com' })]);
+assert.deepEqual(walkRace.map(result => result.code).sort(), [202, 409]);
+const walkRequest = (await call({ action: 'getPendingRequests' }, true)).data.requests.find(item => item.eventId === walk.id);
+assert(walkRequest);
+const pendingWalk = (await call()).data.events.find(item => item.id === walk.id);
+assert.equal(pendingWalk.requestPending, true);
+assert.equal(pendingWalk.requesterName, undefined);
+r = await call({ action: 'organizerDecideRequest', requestId: walkRequest.id, decision: 'approve' }, true);
+assert.equal(r.code, 200, JSON.stringify(r.data));
+assert(emails.some(email => email.recipients.includes(walkRequest.requesterEmail) && email.details.rows.some(row => row.label === 'Walk instructions' && row.value === walk.details)));
+assert.equal((await call(claimWalk)).code, 409);
+assert.equal((await call()).data.events.find(item => item.id === walk.id).helper, 'Coco');
+await sql`DELETE FROM care_team WHERE id = 'walk-nurse'`;
+
 await sql`UPDATE food_settings SET weekdays='0',start_time='14:00',end_time='18:00' WHERE singleton=TRUE`;
 const plan={action:'proposePlan',type:'food',name:'Meal Helper',phone:'6025550123',email:'meal@example.com',date:'2026-10-25',time:'14:00',endTime:'14:30',details:'Chicken soup, front door, no visit'};
 const results=await Promise.all([call(plan),call({...plan,name:'Other Helper',email:'other@example.com'})]);assert.equal(results.filter(r=>r.code===202).length,1,JSON.stringify(results));assert.equal(results.filter(r=>r.code===409).length,1,JSON.stringify(results));

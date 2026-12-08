@@ -1,19 +1,24 @@
 import { openCareWindows } from './care.js'
-import { applyVisitorCoverage, buildHelpNeededEvents, careCoverageTitle, simplifyCoveredSchedule } from './schedule.js'
+import { applyVisitorCoverage, buildHelpNeededEvents, careCoverageTitle, cocoWalkLabel, isCocoWalk, simplifyCoveredSchedule } from './schedule.js'
 import type { TeamEvent, FamilyInTown, FamilyInTownDates, CareTeamMember, VisitorStay } from './schedule.js'
 
 // An explicit allowlist: private event titles, notes, locations, contact IDs and
 // relatives' work/away schedules must never travel to an anonymous browser.
 export function publicSchedule(events: TeamEvent[], careTeam: CareTeamMember[], town: FamilyInTown, dates: FamilyInTownDates, visitorStays: VisitorStay[] = []): TeamEvent[] {
   const needs = applyVisitorCoverage(buildHelpNeededEvents(events, town, dates), visitorStays).map((event) => {
-    if (event.helper || event.requestPending || event.isFlexible || event.helpNeeded.toLowerCase().includes('ride')) return event
+    if (isCocoWalk(event) || event.helper || event.requestPending || event.isFlexible || event.helpNeeded.toLowerCase().includes('ride')) return event
     const weekday = new Date(`${event.date.slice(0, 4)}-${event.date.slice(4, 6)}-${event.date.slice(6, 8)}T12:00:00Z`).getUTCDay()
     const member = careTeam.find((person) => person.role !== 'Nurse' && person.autoAssign && person.weekdays.includes(weekday) && event.time >= person.startTime && event.endTime <= person.endTime)
     return member ? { ...event, helper: member.name } : event
-  }).flatMap((event) => openCareWindows(event, careTeam))
+  }).flatMap((event) => isCocoWalk(event) ? [event] : openCareWindows(event, careTeam))
   const timing = (event: TeamEvent) => ({ date: event.date, dayLabel: event.dayLabel, time: event.time, endTime: event.endTime, isFlexible: event.isFlexible })
   const helper = (event: TeamEvent) => event.helper ? event.helper.trim().split(/\s+/)[0] : undefined
   const output: TeamEvent[] = needs.map((event) => {
+    if (isCocoWalk(event)) return {
+      id: event.id, ...timing(event), category: 'home', forWho: 'Coco',
+      title: cocoWalkLabel, details: 'Meetup details and walking instructions are shared after confirmation.',
+      helpNeeded: cocoWalkLabel, helper: helper(event), requestPending: Boolean(event.requestPending),
+    }
     if (event.scheduleSource === 'thanksgiving_food') return {
       id: event.id, ...timing(event), category: 'home', forWho: 'Family',
       title: event.title, details: event.details, helpNeeded: event.helpNeeded,

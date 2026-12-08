@@ -6,6 +6,13 @@ export type FamilyInTown = { Stu: boolean; Gabby: boolean; Spencer: boolean }
 export type FamilyInTownDates = { Stu: string[]; Gabby: string[]; Spencer: string[] }
 export type CareTeamMember = { id: string; personId?: string; name: string; phone: string; email: string; role: 'Nurse' | 'Helper'; weekdays: number[]; startTime: string; endTime: string; autoAssign: boolean }
 export type VisitorStay = { id: string; personId: string; name: string; phone: string; email: string; startDate: string; startTime: string; endDate: string; endTime: string }
+export const cocoWalkLabel = 'Walk Coco'
+export const cocoWalkSignupDays = 60
+
+export function isCocoWalk(event: { forWho: unknown; helpNeeded: unknown }) {
+  return event.forWho === 'Coco' && event.helpNeeded === cocoWalkLabel
+}
+
 const isNoSupport = (value: string) => ['Group event', 'No help needed', 'No help needed, just sharing the schedule'].includes(value)
 
 export function visitorStayDateKeys(stays: VisitorStay[]) {
@@ -27,7 +34,7 @@ export function visitorStayDateKeys(stays: VisitorStay[]) {
 // preserve any uncovered time before arrival or after departure.
 export function applyVisitorCoverage(events: TeamEvent[], stays: VisitorStay[]) {
   return events.flatMap((event) => {
-    if (event.helper || event.requestPending || event.isFlexible || isNoSupport(event.helpNeeded) || event.helpNeeded.toLowerCase().includes('ride') || !event.endTime) return [event]
+    if (isCocoWalk(event) || event.helper || event.requestPending || event.isFlexible || isNoSupport(event.helpNeeded) || event.helpNeeded.toLowerCase().includes('ride') || !event.endTime) return [event]
     const dateKey = event.date.slice(0, 8)
     let windows: TeamEvent[] = [event]
     for (const stay of stays.filter((item) => item.startDate <= dateKey && item.endDate >= dateKey)) {
@@ -74,7 +81,7 @@ export function simplifyCoveredSchedule(events: TeamEvent[]) {
   const sameCaregiver = (a: string, b: string) => a.trim().split(/\s+/)[0].toLowerCase().replace(/^erica$/, 'erika') === b.trim().split(/\s+/)[0].toLowerCase().replace(/^erica$/, 'erika')
   const unique = coverage.filter((event, index) => !coverage.some((other, otherIndex) => otherIndex < index && other.date.slice(0, 8) === event.date.slice(0, 8) && other.time === event.time && other.endTime === event.endTime && sameCaregiver(other.helper || '', event.helper || '')))
   return [...unique, ...events.filter((event) => event.scheduleSource !== 'nurse_coverage' && !unique.some((nurse) => {
-    if (event.date.slice(0, 8) !== nurse.date.slice(0, 8) || event.time < nurse.time || !event.endTime || event.endTime > nurse.endTime || event.proposalType || event.helpNeeded.toLowerCase().includes('ride') || event.helpNeeded === 'Group event') return false
+    if (event.date.slice(0, 8) !== nurse.date.slice(0, 8) || event.time < nurse.time || !event.endTime || event.endTime > nurse.endTime || event.proposalType || isCocoWalk(event) || event.helpNeeded.toLowerCase().includes('ride') || event.helpNeeded === 'Group event') return false
     const sameHelper = Boolean(event.helper && sameCaregiver(event.helper, nurse.helper || ''))
     const coveredAppointment = event.forWho === 'Mary' && event.category === 'appointment' && isNoSupport(event.helpNeeded)
     return sameHelper || coveredAppointment

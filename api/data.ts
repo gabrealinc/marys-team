@@ -6,7 +6,7 @@ import { queueNotification, processOutbox, notificationSummary, supersedeNotific
 import { scheduleEmailJob } from '../lib/email-queue.js'
 import { saveTemplate, previewTemplate, applyTemplate } from '../lib/templates.js'
 import { publicSchedule } from '../lib/public-schedule.js'
-import { visitorStayDateKeys } from '../lib/schedule.js'
+import { cocoWalkLabel, cocoWalkSignupDays, isCocoWalk, visitorStayDateKeys } from '../lib/schedule.js'
 import type { TeamEvent as ScheduleEvent, CareTeamMember as ScheduleCareTeam, VisitorStay } from '../lib/schedule.js'
 import { defaultVisitorPreferences, signupVisitorPreferences, nurseOnDate, nameKey } from '../lib/care.js'
 
@@ -190,6 +190,7 @@ function parseEventInput(item: Partial<TeamEventInput> | undefined) {
 
 function eventIsValid(event: ReturnType<typeof parseEventInput>) {
   const validTime = event.isFlexible ? event.time === 'anytime' && event.endTime === 'anytime' : event.endTime > event.time
+  if (event.helpNeeded === cocoWalkLabel && (!isCocoWalk(event) || event.isFlexible)) return false
   const validDriver = !event.helperEmail || /^\S+@\S+\.\S+$/.test(event.helperEmail)
   return Boolean(event.id && event.date && event.dayLabel && event.time && event.endTime && event.title && event.helpNeeded && ['Mary', 'Stu', 'Gabby', 'Spencer', 'Coco', 'Family'].includes(event.forWho) && ['appointment', 'company', 'home', 'family', 'dad'].includes(event.category) && validTime && validDriver)
 }
@@ -316,7 +317,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const approvalUrl = `https://marys-team.vercel.app/?approve=${encodeURIComponent(String(supportRequest.approvalToken))}`
       const proposalType = String(supportRequest.proposalType || '')
       const isPlan = proposalType === 'food' || proposalType === 'thanksgiving_food' || proposalType === 'stop_by'
-      const requestLabel = proposalType === 'food' || proposalType === 'thanksgiving_food' ? 'food drop-off' : proposalType === 'stop_by' ? 'stop-by' : 'support request'
+      const requestLabel = proposalType === 'food' || proposalType === 'thanksgiving_food' ? 'food drop-off' : proposalType === 'stop_by' ? 'stop-by' : supportRequest.helpNeeded === cocoWalkLabel ? 'Coco walk' : 'support request'
       const emailSent = await notifyOnce(`request:${String(supportRequest.id)}`, {
         subject: `Mary's Team: ${requestLabel} requested by ${String(supportRequest.requesterName)}`,
         heading: isPlan ? 'A proposed plan needs approval' : 'A support request needs approval',
@@ -347,6 +348,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const approved = decision === 'approve'
       const proposalType = String(supportRequest.proposalType || '')
       const isPlan = proposalType === 'food' || proposalType === 'thanksgiving_food' || proposalType === 'stop_by'
+      const isWalk = supportRequest.helpNeeded === cocoWalkLabel
       const savedLocation = String(supportRequest.location || '')
       const approvedLocation = proposalType === 'food' || savedLocation.toLocaleLowerCase() === 'home'
         ? (familyHomeAddress || 'Mary and Stu’s home')
@@ -354,9 +356,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
       if (!approved) {
         const name = String(supportRequest.requesterName || '').trim()
         return notifyOnce(`decision:${String(supportRequest.id)}:${decision}`, {
-          subject: "Mary's Team: Mary's schedule has changed",
-          heading: "Mary's schedule has changed",
-          intro: `${name ? `${name}, ` : ''}Mary no longer needs help at the scheduled time below. Thank you so much for your support. ${declineReason ? `Reason: ${declineReason} ` : ''}Please do not come to the home for this cancelled time; Mary is not receiving visitors. New practical support opportunities will appear on the website. If you would still like to help, please share Mary’s GoFundMe with friends and family.`,
+          subject: isWalk ? "Mary's Team: update on your walk request" : "Mary's Team: Mary's schedule has changed",
+          heading: isWalk ? 'Your walk request was declined' : "Mary's schedule has changed",
+          intro: isWalk ? `Thanks for offering to walk Coco. This request was declined.${declineReason ? ` Reason: ${declineReason}` : ''} You can request another open walk on Mary’s Team.` : `${name ? `${name}, ` : ''}Mary no longer needs help at the scheduled time below. Thank you so much for your support. ${declineReason ? `Reason: ${declineReason} ` : ''}Please do not come to the home for this cancelled time; Mary is not receiving visitors. New practical support opportunities will appear on the website. If you would still like to help, please share Mary’s GoFundMe with friends and family.`,
           rows: [
             { label: 'Schedule item', value: String(supportRequest.title) },
             { label: 'When', value: Boolean(supportRequest.isFlexible) ? 'Anytime' : `${String(supportRequest.dayLabel)} from ${readableTime(String(supportRequest.requestStartTime || supportRequest.time))} to ${readableTime(String(supportRequest.requestEndTime || supportRequest.endTime))}` },
@@ -368,13 +370,13 @@ export default async function handler(request: VercelRequest, response: VercelRe
       return notifyOnce(`decision:${String(supportRequest.id)}:${decision}`, {
         subject: "Mary's Team: your request was approved",
         heading: 'You are confirmed',
-        intro: `Thank you for being part of Mary’s Team. The family approved your ${proposalType === 'food' || proposalType === 'thanksgiving_food' ? 'food drop-off. Please leave the food at your selected drop-off location; this does not include a social visit' : 'practical support request. Please provide only the agreed support'}. Please respect any later changes or cancellations.`,
+        intro: `Thank you for being part of Mary’s Team. The family approved your ${proposalType === 'food' || proposalType === 'thanksgiving_food' ? 'food drop-off. Please leave the food at your selected drop-off location; this does not include a social visit' : isWalk ? 'walk with Coco' : 'practical support request. Please provide only the agreed support'}. Please respect any later changes or cancellations.`,
         rows: [
           { label: 'Schedule item', value: String(supportRequest.title) },
           { label: 'When', value: Boolean(supportRequest.isFlexible) ? 'Anytime' : `${String(supportRequest.dayLabel)} from ${readableTime(String(supportRequest.requestStartTime || supportRequest.time))} to ${readableTime(String(supportRequest.requestEndTime || supportRequest.endTime))}` },
           ...(approvedLocation ? [{ label: 'Where', value: approvedLocation }] : []),
           ...(familyHomeAddress && approvedLocation !== familyHomeAddress ? [{ label: 'Home / pickup address (private)', value: familyHomeAddress }] : []),
-          ...(isPlan ? [{ label: 'Details', value: String(supportRequest.details || 'No additional details.') }] : [{ label: 'Support requested', value: String(supportRequest.helpNeeded) }]),
+          ...(isPlan || isWalk ? [{ label: isWalk ? 'Walk instructions' : 'Details', value: String(supportRequest.details || 'No additional details.') }] : [{ label: 'Support requested', value: String(supportRequest.helpNeeded) }]),
           { label: 'Mary', value: 'mary@hcttravel.com' },
           { label: 'Stu', value: 'ancalaeyes@aol.com' },
         ],
@@ -452,7 +454,9 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const end = String(supportRequest.requestEndTime || event.endTime)
       const eventStart = String(event.time)
       const eventEnd = String(event.endTime)
-      const canSplit = !event.isFlexible && !event.proposalType && /^\d{2}:\d{2}$/.test(start) && /^\d{2}:\d{2}$/.test(end)
+      const isWalk = supportRequest.helpNeeded === cocoWalkLabel
+      if (isWalk && (start !== eventStart || end !== eventEnd)) throw new Error('This walk time has changed. Please review the current schedule.')
+      const canSplit = !isWalk && !event.isFlexible && !event.proposalType && /^\d{2}:\d{2}$/.test(start) && /^\d{2}:\d{2}$/.test(end)
       const dateKey = String(event.date).slice(0, 8)
       if (canSplit && event.scheduleSource === 'stu_work') await sql`INSERT INTO stu_work_exceptions (work_date) VALUES (${dateKey}) ON CONFLICT DO NOTHING`
 
@@ -590,7 +594,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
         if (!rows.length) return sendError(response, 404, 'This calendar item is no longer available.')
         const event = rows[0]
         if (!isOrganizer && String(event.helpNeeded) !== 'Group event') {
-          event.title = 'Confirmed care commitment'
+          event.title = event.helpNeeded === cocoWalkLabel ? 'Walk Coco' : 'Confirmed care commitment'
           event.details = 'Use your confirmation email for the location and private instructions.'
           event.location = 'Private address is in your confirmation email'
           event.helpNeeded = ''
@@ -694,7 +698,7 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const supportContacts = isOrganizer ? await sql`SELECT id, id AS "personId", name, phone, email, 'contact_list' AS source, CASE WHEN 'mary greenberg' = ANY(alias_keys) THEN 'Mary' WHEN 'stu greenberg' = ANY(alias_keys) THEN 'Stu' WHEN 'gabby greenberg' = ANY(alias_keys) THEN 'Gabby' WHEN 'spencer greenberg' = ANY(alias_keys) THEN 'Spencer' ELSE NULL END AS "familyKey" FROM directory_people ORDER BY name ASC` : []
       const allEvents = [...events.map((event) => {
         const nurse = careTeam.find((member) => member.role === 'Nurse' && String(event.helper || '').trim().toLowerCase() === member.name.trim().toLowerCase())
-        return nurse && !String(event.helpNeeded).toLowerCase().includes('ride') ? { ...event, title: 'Nurse with Mary', details: 'Care is covered during this time.', helpNeeded: 'No help needed', forWho: 'Mary' } : event
+        return nurse && !isCocoWalk({ forWho: event.forWho, helpNeeded: event.helpNeeded }) && !String(event.helpNeeded).toLowerCase().includes('ride') ? { ...event, title: 'Nurse with Mary', details: 'Care is covered during this time.', helpNeeded: 'No help needed', forWho: 'Mary' } : event
       }), ...nurseEvents] as ScheduleEvent[]
       return response.status(200).json({
         events: isOrganizer ? allEvents : publicSchedule(allEvents, careTeam as ScheduleCareTeam[], familyInTown, familyInTownDates, visitorStays),
@@ -1513,12 +1517,19 @@ export default async function handler(request: VercelRequest, response: VercelRe
       const requestNote = clean(request.body?.note, 1000)
       if (!eventId || !name || !phone || !/^\S+@\S+\.\S+$/.test(email)) return sendError(response, 400, 'Please enter your name, phone number, and email address.')
       const availableEvents = await sql`
-        SELECT id, title, day_label AS "dayLabel", event_time AS time, end_time AS "endTime", help_needed AS "helpNeeded", helper, event_date AS date, is_flexible AS "isFlexible"
+        SELECT id, title, day_label AS "dayLabel", event_time AS time, end_time AS "endTime", help_needed AS "helpNeeded", for_who AS "forWho", helper, event_date AS date, is_flexible AS "isFlexible"
         FROM team_events WHERE id = ${eventId}
       `
       if (!availableEvents.length) return sendError(response, 404, 'This schedule item could not be found.')
       const selectedEvent = availableEvents[0]
-      if (String(selectedEvent.date).slice(0, 8) > '20261231') return sendError(response, 400, 'This schedule is only accepting requests through December.')
+      const dateKey = String(selectedEvent.date).slice(0, 8)
+      const isWalk = isCocoWalk({ forWho: selectedEvent.forWho, helpNeeded: selectedEvent.helpNeeded })
+      if (isWalk) {
+        const walkDates = upcomingWorkDates(cocoWalkSignupDays)
+        if (dateKey < walkDates[0].dateKey || dateKey > walkDates.at(-1)!.dateKey) return sendError(response, 400, 'This walk is outside the open signup dates.')
+      } else if (dateKey > '20261231') {
+        return sendError(response, 400, 'This schedule is only accepting requests through December.')
+      }
       if (isNoSupport(String(selectedEvent.helpNeeded))) return sendError(response, 400, 'This time is not accepting support requests.')
       if (selectedEvent.helper) return sendError(response, 409, 'Someone else has already filled this time.')
       if (!selectedEvent.isFlexible && (!/^\d{2}:\d{2}$/.test(requestStartTime) || !/^\d{2}:\d{2}$/.test(requestEndTime) || requestStartTime < String(selectedEvent.time) || requestEndTime > String(selectedEvent.endTime) || requestEndTime <= requestStartTime)) {
@@ -1526,20 +1537,30 @@ export default async function handler(request: VercelRequest, response: VercelRe
       }
 
       if (String(selectedEvent.helpNeeded).toLowerCase().includes('ride') && (requestStartTime !== selectedEvent.time || requestEndTime !== selectedEvent.endTime)) return sendError(response, 400, 'Appointment helpers must stay for the entire scheduled time.')
-      if (!selectedEvent.isFlexible && !String(selectedEvent.helpNeeded).toLowerCase().includes('ride')) {
+      if (isWalk && (selectedEvent.isFlexible || requestStartTime !== selectedEvent.time || requestEndTime !== selectedEvent.endTime)) return sendError(response, 400, 'Choose the full scheduled walk.')
+      if (!isWalk && !selectedEvent.isFlexible && !String(selectedEvent.helpNeeded).toLowerCase().includes('ride')) {
         const nurses = await sql`SELECT id, name, role, weekdays, start_time AS "startTime", end_time AS "endTime", auto_assign AS "autoAssign" FROM care_team WHERE role = 'Nurse' AND auto_assign = TRUE`
         const covered = nurses.some((row) => nurseOnDate({ ...row, weekdays: String(row.weekdays).split(',').map(Number) } as CareTeamMember, String(selectedEvent.date).slice(0, 8)) && requestStartTime < String(row.endTime) && requestEndTime > String(row.startTime))
         if (covered) return sendError(response, 409, 'Mary has nurse care during this time and is not receiving visitors. Please choose another open task.')
       }
       const requestId = randomUUID()
       const approvalToken = randomUUID()
-      const rows = await sql`
+      const rows = isWalk ? await sql`
+        INSERT INTO support_requests (id, event_id, requester_name, requester_phone, requester_email, approval_token, request_start_time, request_end_time, request_note)
+        SELECT ${requestId}, id, ${name}, ${phone}, ${email}, ${approvalToken}, ${requestStartTime}, ${requestEndTime}, ${requestNote}
+        FROM team_events
+        WHERE id = ${eventId} AND COALESCE(helper, '') = '' AND for_who = 'Coco' AND help_needed = ${cocoWalkLabel}
+          AND is_flexible = FALSE AND event_date = ${String(selectedEvent.date)} AND event_time = ${requestStartTime} AND end_time = ${requestEndTime}
+        FOR UPDATE
+        ON CONFLICT DO NOTHING
+        RETURNING id
+      ` : await sql`
         INSERT INTO support_requests (id, event_id, requester_name, requester_phone, requester_email, approval_token, request_start_time, request_end_time, request_note)
         VALUES (${requestId}, ${eventId}, ${name}, ${phone}, ${email}, ${approvalToken}, ${requestStartTime || null}, ${requestEndTime || null}, ${requestNote})
         ON CONFLICT DO NOTHING
         RETURNING id
       `
-      if (!rows.length) return sendError(response, 409, 'Someone has already requested this time. Mary or Stu can approve that request first.')
+      if (!rows.length) return sendError(response, 409, isWalk ? 'This walk is no longer open for requests. Please choose another time.' : 'Someone has already requested this time. Mary or Stu can approve that request first.')
       const emailSent = await notifySupportRequest({ id: requestId, approvalToken, requesterName: name, requesterPhone: phone, requesterEmail: email, title: selectedEvent.title, dayLabel: selectedEvent.dayLabel, time: selectedEvent.time, endTime: selectedEvent.endTime, helpNeeded: selectedEvent.helpNeeded, isFlexible: selectedEvent.isFlexible, requestStartTime, requestEndTime, requestNote })
       return response.status(202).json({ id: eventId, status: 'requested', requesterName: name, emailSent })
     }
