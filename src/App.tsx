@@ -235,7 +235,7 @@ function applyCareTeamAssignments(events: TeamEvent[], careTeam: CareTeamMember[
 }
 
 function applyNurseCoverage(event: TeamEvent, careTeam: CareTeamMember[]) {
-  if (event.helper || event.requestPending || event.isFlexible || isNoSupport(event.helpNeeded) || event.helpNeeded.toLowerCase().includes('ride')) return [event]
+  if (isCocoWalk(event) || event.helper || event.requestPending || event.isFlexible || isNoSupport(event.helpNeeded) || event.helpNeeded.toLowerCase().includes('ride')) return [event]
   const dateKey = event.date.slice(0, 8)
   const weekday = new Date(`${dateKey.slice(0, 4)}-${dateKey.slice(4, 6)}-${dateKey.slice(6, 8)}T12:00:00`).getDay()
   let windows: TeamEvent[] = [event]

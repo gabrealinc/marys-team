@@ -30,7 +30,7 @@ function load(relative) {
     return orig(id);
   };
   let source = fs.readFileSync(filename, 'utf8');
-  if (relative === 'src/App.tsx') source += '\nexport { MaryCalendarModal, buildPublicScheduleEvents, UpcomingDaysList, EventDetailsModal, ShareModal, FamilyCalendarModal, AddEventModal };';
+  if (relative === 'src/App.tsx') source += '\nexport { MaryCalendarModal, buildPublicScheduleEvents, UpcomingDaysList, EventDetailsModal, ShareModal, FamilyCalendarModal, AddEventModal, applyNurseCoverage };';
   m._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.ReactJSX } }).outputText, filename);
   return m.exports;
 }
@@ -103,6 +103,8 @@ const event = { id: 'today', title: 'Today appointment', forWho: 'Mary', categor
   await React.act(async () => root.render(React.createElement(app.EventDetailsModal, { event: display[0], organizer: false, availability: [], onClose: () => {} })));
   assert(text().includes('Gabby and Stu at work')); assert(!/Confirmed|Unavailable|No visitors/.test(text()));
   const cocoWalk = { ...event, id: 'coco-walk', forWho: 'Coco', title: 'Walk Coco', helpNeeded: 'Walk Coco', category: 'home', dayLabel: 'Coco walk test date' };
+  const overlappingNurse = { id: 'walk-overlap', name: 'Nurse', role: 'Nurse', autoAssign: true, weekdays: [today.getDay()], startTime: '09:00', endTime: '12:30' };
+  assert.deepEqual(app.applyNurseCoverage(cocoWalk, [overlappingNurse]), [cocoWalk]);
   let addedWalk;
   await React.act(async () => root.render(React.createElement(app.FamilyCalendarModal, {
     events: [cocoWalk], familyInTown: { Stu: true, Gabby: true, Spencer: false },
