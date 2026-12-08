@@ -280,7 +280,7 @@ async function apiRequest(body?: unknown) {
 
 function App() {
   const [teamEvents, setTeamEvents] = useState<TeamEvent[]>([])
-  const [view, setView] = useState<'help' | 'upcoming' | 'month'>('help')
+  const [view, setView] = useState<'help' | 'upcoming' | 'month'>('month')
   const [availabilityView, setAvailabilityView] = useState<'upcoming' | 'month'>('upcoming')
   const [availability, setAvailability] = useState<Availability[]>([])
   const [loading, setLoading] = useState(true)
@@ -904,7 +904,7 @@ function App() {
             <div><p className="eyebrow">Plan together</p><h2 id="schedule-title">Schedule</h2></div>
             <div className="view-toggle" role="group" aria-label="Choose schedule view"><button aria-pressed={view === 'help'} className={view === 'help' ? 'active' : ''} type="button" onClick={() => setView('help')}><ListChecks aria-hidden="true" /> Help Needed</button><button aria-pressed={view === 'upcoming'} className={view === 'upcoming' ? 'active' : ''} type="button" onClick={() => setView('upcoming')}><CalendarDays aria-hidden="true" /> Upcoming</button><button aria-pressed={view === 'month'} className={view === 'month' ? 'active' : ''} type="button" onClick={() => setView('month')}><CalendarDays aria-hidden="true" /> This Month</button></div>
           </div>
-          <p className="schedule-view-note">{view === 'help' ? 'Only times that are still open and need support.' : view === 'upcoming' ? 'Mary’s appointments, food drop-offs, confirmed walks, and coverage for the next 10 days.' : 'Food drop-offs and requested help for the month. Tap a date to see details.'}</p>
+          <p className="schedule-view-note">{view === 'help' ? 'Only times that are still open and need support.' : view === 'upcoming' ? 'Food drop-offs, Coco’s walks, and other volunteer signups for the next 10 days.' : 'Choose a date to see the schedule, open signups, and confirmed help.'}</p>
           {!loading && (view === 'help' ? <div className="event-list">
             {visibleEvents.length ? visibleEvents.map((event) => {
               const helper = helpers[event.id] || event.helper
@@ -917,8 +917,8 @@ function App() {
                   <button className="edit-event-link" type="button" onClick={(clickEvent) => { clickEvent.stopPropagation(); setViewingEvent(event) }}><Pencil aria-hidden="true" /> {organizer ? 'View or edit details' : 'View details'}</button>
                 </div>
               </article>
-            }) : <EmptySchedule onAdd={() => organizer ? (setAddForWho('Mary'), setShowAdd(true)) : setShowOrganizerLogin(true)} onJoin={() => setShowSupportContact(true)} onAlreadySignedUp={() => setView('month')} supportOnly />}
-          </div> : view === 'upcoming' ? <div className="upcoming-calendar-wrap"><UpcomingDaysList events={publicScheduleEvents} daysToShow={10} onOpen={openScheduleEvent} /></div> : <MonthCalendar events={monthScheduleEvents} onOpen={openScheduleEvent} />)}
+            }) : <EmptySchedule onShowMonth={() => setView('month')} onJoin={() => setShowSupportContact(true)} />}
+          </div> : view === 'upcoming' ? <div className="upcoming-calendar-wrap"><UpcomingDaysList events={monthScheduleEvents} daysToShow={10} onOpen={openScheduleEvent} onShowMonth={() => setView('month')} /></div> : <MonthCalendar events={monthScheduleEvents} onOpen={openScheduleEvent} />)}
         </section>
         {(organizer || availability.some((entry) => entry.editable)) && <section className="availability-section" aria-labelledby="availability-title">
           <div className="section-heading compact"><div><p className="eyebrow">Friends and family</p><h2 id="availability-title">{organizer ? 'Availability offers' : 'Your availability offers'}</h2></div><button className="secondary-button" type="button" onClick={() => setShowAvailability(true)}><Clock3 aria-hidden="true" /> Add your availability</button></div>
@@ -985,24 +985,38 @@ function getThirtyDays(count = 30) {
   })
 }
 
-function EmptySchedule({ onAdd, onJoin, onAlreadySignedUp, supportOnly = false }: { onAdd: () => void; onJoin?: () => void; onAlreadySignedUp?: () => void; supportOnly?: boolean }) {
-  return <div className="empty-state"><CalendarDays aria-hidden="true" /><h3>{supportOnly ? 'No help is needed right now' : 'Nothing has been added yet'}</h3><p>{supportOnly ? 'Everything is covered. Add your contact information so the family knows you are open to helping if something comes up. We greatly appreciate it.' : 'Mary or Stu can add the first appointment or task.'}</p>{supportOnly && <><div className="empty-state-actions">{onJoin && <button className="primary-button" type="button" onClick={onJoin}>Let us know you are open to helping</button>}{onAlreadySignedUp && <button className="secondary-button" type="button" onClick={onAlreadySignedUp}>Already signed up</button>}</div><GoFundMeHelp /></>}{!supportOnly && <button className="primary-button" type="button" onClick={onAdd}>+ Add the first item</button>}</div>
+function EmptySchedule({ onShowMonth, onJoin }: { onShowMonth: () => void; onJoin?: () => void }) {
+  return <div className="empty-state">
+    <CalendarDays aria-hidden="true" />
+    <h3>No help needed</h3>
+    <div className="empty-state-actions">
+      <button className="primary-button" type="button" onClick={onShowMonth}>Click here to see the full schedule</button>
+      {onJoin && <button className="secondary-button" type="button" onClick={onJoin}>Let us know you are open to helping</button>}
+    </div>
+    {onJoin && <GoFundMeHelp />}
+  </div>
 }
 
-function UpcomingDaysList({ events, daysToShow, onOpen }: { events: TeamEvent[]; daysToShow: number; onOpen: (event: TeamEvent) => void }) {
+function UpcomingDaysList({ events, daysToShow, onOpen, onShowMonth }: { events: TeamEvent[]; daysToShow: number; onOpen: (event: TeamEvent) => void; onShowMonth: () => void }) {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
+  const signupEvents = events.filter((event) => {
+    if (event.scheduleSource === 'nurse_coverage' || event.scheduleSource === 'visitor_coverage') return false
+    if (isCocoWalk(event) || event.publicAction === 'food' || event.proposalType === 'food' || event.proposalType === 'thanksgiving_food' || event.scheduleSource === 'thanksgiving_food') return true
+    return !isNoSupport(event.helpNeeded)
+  })
   const days = Array.from({ length: daysToShow }, (_, index) => {
     const date = new Date(today)
     date.setDate(today.getDate() + index)
     const dateKey = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
-    const dayEvents = events.filter((event) => !event.isFlexible && event.date.startsWith(dateKey)).sort((a, b) => a.time.localeCompare(b.time))
+    const dayEvents = signupEvents.filter((event) => event.date.startsWith(dateKey)).sort((a, b) => a.time.localeCompare(b.time))
     return {
       date,
       dateKey,
       events: dayEvents,
     }
   })
+  if (!days.some((day) => day.events.length)) return <EmptySchedule onShowMonth={onShowMonth} />
 
   return <div className="week-calendar" role="region" aria-label={`Upcoming schedule for ${daysToShow} days`}>
     {days.map((day) => <section className={`calendar-day ${day.events.length ? 'has-events' : ''}`} key={day.dateKey}>
